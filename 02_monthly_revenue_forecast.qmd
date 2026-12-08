@@ -1,0 +1,132 @@
+---
+title: "02_monthly_revenue_forecast"
+format: html
+editor: visual
+---
+
+## Overview & Usage
+This production script generates a Day-1 monthly revenue forecast using reconciled historical billing records and Day-1 open-order snapshots, outputting a month-stamped CSV to `output/`.
+
+1. Run `01_generate_synthetic_data.R` (or refresh `data/` with updated monthly extracts).
+2. Click **Run > Run All** (`Ctrl + Alt + R`).
+3. Review the live forecast and out-of-sample backtest tables below, or open the exported CSV in `output/`.
+
+## Packages
+```{r}
+#| message: false
+#| warning: false
+library(tidyverse)
+library(lubridate)
+```
+
+## Production Scoring Model
+```{r}
+data_dir <- "data"
+out_dir  <- "output"
+dir.create(out_dir, showWarnings = FALSE)
+
+modeling_master_df <- read_csv(
+  file.path(data_dir, "modeling_dataset_master.csv"),
+  show_col_types = FALSE
+)
+
+crm_monthly_recon <- read_csv(
+  file.path(data_dir, "crm_monthly_recon.csv"),
+  show_col_types = FALSE
+)
+
+# Isolate Day-1 snapshots and strip long-dated blanket orders
+prod_df <- modeling_master_df |>
+  filter(open_orders_sales > 0) |>
+  slice_min(snapshot_date, n = 1, by = month_start, with_ties = FALSE) |>
+  mutate(open_ex_blankets = gross_open_orders - coalesce(blanket_order_sales, 0)) |>
+  arrange(month_start)
+
+current_month_start <- max(prod_df$month_start)
+
+closed_df <- prod_df |>
+  filter(!is.na(actual_rev), month_start < current_month_start)
+
+open_row <- prod_df |>
+  filter(month_start == current_month_start)
+
+# Driver-based component scoring function
+score_month <- function(tr, te) {
+  # 1. Stratified historical fill rate by Day-1 backlog volume regime
+  high_vol <- filter(tr, open_orders_sales >= 7e6, !is.na(backlog_rev))
+  sub <- if (te$open_orders_sales >= 7e6 && nrow(high_vol) > 0) {
+    high_vol
+  } else {
+    filter(tr, open_orders_sales < 7e6, !is.na(backlog_rev))
+  }
+  fill_rate <- mean(sub$backlog_rev / sub$open_ex_blankets, na.rm = TRUE)
+
+  # 2. Intra-month book-and-ship drop-in forecast (50/50 PY seasonal + trailing 3M)
+  py_bs <- crm_monthly_recon$book_ship_rev[
+    crm_monthly_recon$month_start == te$month_start - years(1)
+  ]
+  prior <- crm_monthly_recon |>
+    filter(month_start < te$month_start) |>
+    arrange(month_start) |>
+    slice_tail(n = 3)
+
+  if (length(py_bs) == 1 && !is.na(py_bs)) {
+    dropin <- 0.5 * py_bs + 0.5 * mean(prior$book_ship_rev, na.rm = TRUE)
+    di_src <- "50/50 PY + Trailing 3 Months"
+  } else {
+    dropin <- if (nrow(prior) > 0) mean(prior$book_ship_rev, na.rm = TRUE) else mean(tr$book_ship_rev, na.rm = TRUE)
+    di_src <- "Trailing 3-Month Billing"
+  }
+
+  tibble(
+    month_start  = te$month_start,
+    open_exbl    = round(te$open_ex_blankets, 0),
+    fill_rate    = round(fill_rate, 4),
+    proj_backlog = round(te$open_ex_blankets * fill_rate, 0),
+    proj_drop_in = round(dropin, 0),
+    dropin_src   = di_src,
+    model_fcst   = round(te$open_ex_blankets * fill_rate + dropin, 0),
+    manual_fcst  = round(te$fcst_realistic_sales, 0),
+    budget       = round(te$budget_target_sales, 0),
+    actual_rev   = round(te$actual_rev, 0)
+  )
+}
+```
+
+## Live Current Month Forecast
+```{r}
+live_forecast <- score_month(closed_df, open_row)
+knitr::kable(live_forecast)
+
+out_name <- paste0(format(open_row$month_start, "%b_%Y"), "_Revenue_Forecast.csv")
+write_csv(live_forecast, file.path(out_dir, out_name))
+```
+
+## Out-of-Sample Backtest (Leave-One-Out Cross-Validation)
+```{r}
+prod_cv <- map_dfr(seq_len(nrow(closed_df)), function(i) {
+  score_month(closed_df[-i, ], closed_df[i, ])
+}) |>
+  mutate(
+    model_err  = (model_fcst - actual_rev) / actual_rev,
+    manual_err = if_else(manual_fcst > 0, (manual_fcst - actual_rev) / actual_rev, NA_real_)
+  )
+
+prod_cv |>
+  summarise(
+    months_tested = n(),
+    model_mape    = round(mean(abs(model_err), na.rm = TRUE), 4),
+    manual_mape   = round(mean(abs(manual_err), na.rm = TRUE), 4),
+    within_5pct   = sum(abs(model_err) <= 0.05, na.rm = TRUE),
+    within_10pct  = sum(abs(model_err) <= 0.10, na.rm = TRUE)
+  ) |>
+  knitr::kable()
+
+prod_cv |>
+  select(month_start, actual_rev, model_fcst, model_err, manual_err) |>
+  mutate(
+    model_err  = round(model_err, 4),
+    manual_err = round(manual_err, 4)
+  ) |>
+  knitr::kable()
+```

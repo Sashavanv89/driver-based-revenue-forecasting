@@ -1,0 +1,11 @@
+# RStudio & R session files
+.Rproj.user/
+.Rhistory
+.RData
+.Ruserdata
+
+# Exclude all generated data and forecast outputs from Git
+data/
+output/
+*.csv
+*.xlsx
