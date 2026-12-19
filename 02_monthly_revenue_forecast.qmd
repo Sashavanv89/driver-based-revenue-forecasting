@@ -128,5 +128,11 @@ prod_cv |>
     model_err  = round(model_err, 4),
     manual_err = round(manual_err, 4)
   ) |>
+
+  ## Out-of-Sample Backtest (Expanding-Window Walk-Forward) (THIS IS A FIX FOR FLAWED LEAVE ONE OUT BACKTEST)
+```{r}
+prod_cv <- map_dfr(4:nrow(closed_df), function(i) {
+  score_month(closed_df[1:(i - 1), ], closed_df[i, ])
+}) |>
   knitr::kable()
 ```
