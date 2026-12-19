@@ -1,18 +1,7 @@
-# Driver-Based Monthly Revenue Forecasting Model (R / Quarto)
-
-An automated, reproducible Day-1 monthly revenue forecasting pipeline built in R and Quarto. Replaces subjective top-down manual estimates with a transparent **driver-based component model** validated via Leave-One-Out Cross-Validation (LOOCV).
-
-## Methodology
-
-Rather than fitting a black-box regression on limited monthly observations, the model decomposes Day-1 monthly revenue into two operational streams:
-
-1. **Committed Backlog Conversion:** Isolates immediately shippable Day-1 open orders (stripping out long-dated blanket orders) and applies a volume-stratified historical fill rate (`≥$7M` high-volume months vs. `<$7M` standard-volume months).
-2. **Intra-Month Drop-In Run Rate:** Forecasts unbooked orders that will book and ship within the same month using a 50/50 blend of prior-year same-month actuals (capturing calendar seasonality) and the trailing 3-month average (capturing recent growth trajectory).
-
-## Quickstart (Synthetic Demo)
-
-*Note: Proprietary financial data is excluded from this repository. Use the included generator script to create synthetic datasets and run the pipeline locally.*
-
-1. Open `driver-based-revenue-forecast.Rproj` in RStudio.
-2. Run `01_generate_synthetic_data.R` to populate `data/` with sample billing and open-order CSVs.
-3. Open `02_monthly_revenue_forecast.qmd` and click **Run All** to generate the live forecast CSV in `output/` and view the LOOCV backtest summary.
+> **Archived (v1) — Superseded by v2**
+>
+> This repository is retained for historical reference. Its original backtest used Leave-One-Out Cross-Validation (`closed_df[-i, ]`), which allowed future months' fill rates to leak into earlier test months.
+>
+> **See the updated model:** [quarter-adj-holt-forecast](https://github.com/Sashavanv89/quarter-adj-holt-forecast)
+>
+> v2 replaces LOOCV with strict expanding-window walk-forward validation and introduces a calendar- and quarter-adjusted damped Holt engine (8.3% full-year MAPE, 4.4% trailing 5-month MAPE vs. 13.9% legacy benchmark and 10.6% EWMA baseline).
